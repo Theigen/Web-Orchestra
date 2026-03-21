@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Incredibox Clone</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="loop-progress">
+<div id="progress-track">
+<div id="progress-fill"></div>
+</div>
+<span id="progress-label">Loop Idle</span>
+</div>
+<main class="app-shell">
+<section class="hero-panel">
+<p class="eyebrow">Downtown Crew</p>
+<h1>Web Orchestra</h1>
+<p class="hero-copy">Build a street-choir loop by layering voices, watching the groove, and dropping sounds in and out on the bar.</p>
+<div class="transport-row">
+<button id="start-audio-btn" onclick="startAudio()">Start Audio</button>
+<button id="stop-all-btn" onclick="stopAllLoops()">Stop All</button>
+</div>
+<p id="status" class="status-pill">Click Start Audio, then choose a sound.</p>
+</section>
+
+<section class="deck-panel">
+<div class="panel-head">
+<div>
+<p class="panel-kicker">Performance Stage</p>
+<h2>Live Beatbox Mix</h2>
+</div>
+<span class="panel-badge">Crew Online</span>
+</div>
+<canvas id="visualizer"></canvas>
+</section>
+
+<section class="library-panel">
+<div class="panel-head">
+<div>
+<p class="panel-kicker">Sound Shelf</p>
+<h2>Pick A Voice</h2>
+</div>
+<span class="panel-badge">20 Voices</span>
+</div>
+<div id="controls"></div>
+</section>
+</main>
+
+<script src="https://unpkg.com/tone@14.7.77/build/Tone.js"></script>
+<script src="script.js"></script> 
+</body>
+</html>

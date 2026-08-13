@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Incredibox Clone</title>
+    <title>Web orCA</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<button id="theme-toggle-btn" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">☾</button>
 <div id="loop-progress">
 <div id="progress-track">
 <div id="progress-fill"></div>
@@ -20,6 +21,7 @@
 <p class="hero-copy">Build a street-choir loop by layering voices, watching the groove, and dropping sounds in and out on the bar.</p>
 <div class="transport-row">
 <button id="start-audio-btn" onclick="startAudio()">Start Audio</button>
+<button id="auto-mode-btn" onclick="toggleAutoMode()">Auto Off</button>
 <button id="stop-all-btn" onclick="stopAllLoops()">Stop All</button>
 </div>
 <p id="status" class="status-pill">Click Start Audio, then choose a sound.</p>

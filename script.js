@@ -2,12 +2,21 @@ const loops = {};
 const soundButtons = {};
 const statusEl = document.getElementById("status");
 const startButton = document.getElementById("start-audio-btn");
+const autoButton = document.getElementById("auto-mode-btn");
+const themeToggleButton = document.getElementById("theme-toggle-btn");
 const container = document.getElementById("controls");
 const progressLabel = document.getElementById("progress-label");
 const progressFill = document.getElementById("progress-fill");
 const visualizer = document.getElementById("visualizer");
 const visualizerCtx = visualizer.getContext("2d");
+const THEME_STORAGE_KEY = "downtown-simulator-theme";
 let progressLoopId = null;
+let autoModeEnabled = false;
+let autoChangeEventId = null;
+let lastAutoSelectionKey = "";
+const AUTO_SELECTION_MIN = 3;
+const AUTO_SELECTION_MAX = 7;
+const AUTO_SCHEDULE_LEAD_SECONDS = 0.35;
 const masterBus = new Tone.Gain(0.9).toDestination();
 const waveformAnalyser = new Tone.Analyser("waveform", 256);
 masterBus.connect(waveformAnalyser);
@@ -36,6 +45,8 @@ const soundList = [
   { id: "19_jiggy-yo-shi", intro: "19_jiggy-yo-shi_a.wav", loop: "19_jiggy-yo-shi_b.wav" },
   { id: "20_blessed-mony", intro: "20_blessed-mony_a.wav", loop: "20_blessed-mony_a2.wav" }
 ];
+const soundBuffers = {};
+let audioPreloadPromise = null;
 
 function getShelfIconPath(setNumber, index) {
   const fileName = index === 0 ? `${setNumber}.svg` : `${setNumber} (${index}).svg`;
@@ -56,8 +67,74 @@ function setButtonVisual(soundId, state) {
   image.src = getShelfIconPath(state === "idle" ? 0 : 1, soundList.findIndex((sound) => sound.id === soundId));
 }
 
+function preloadAudioBuffers() {
+  if (!audioPreloadPromise) {
+    soundList.forEach((sound) => {
+      soundBuffers[sound.id] = {
+        intro: new Tone.ToneAudioBuffer(`audio/${sound.intro}`),
+        loop: new Tone.ToneAudioBuffer(`audio/${sound.loop}`)
+      };
+    });
+
+    audioPreloadPromise = Tone.loaded();
+  }
+
+  return audioPreloadPromise;
+}
+
+function clearTransportEvent(eventId) {
+  if (eventId !== null) {
+    Tone.Transport.clear(eventId);
+  }
+  return null;
+}
+
+function isDarkModeEnabled() {
+  return document.body.classList.contains("dark-mode");
+}
+
+function updateThemeToggleButton() {
+  const darkModeEnabled = isDarkModeEnabled();
+  themeToggleButton.textContent = darkModeEnabled ? "☀" : "☾";
+  themeToggleButton.setAttribute("aria-label", darkModeEnabled ? "Switch to light mode" : "Switch to dark mode");
+  themeToggleButton.title = darkModeEnabled ? "Switch to light mode" : "Switch to dark mode";
+}
+
+function applyTheme(theme) {
+  const useDarkMode = theme === "dark";
+  document.body.classList.toggle("dark-mode", useDarkMode);
+  localStorage.setItem(THEME_STORAGE_KEY, useDarkMode ? "dark" : "light");
+  updateThemeToggleButton();
+}
+
+
+function toggleTheme() {
+  applyTheme(isDarkModeEnabled() ? "light" : "dark");
+}
+
+function updateAutoButton() {
+  autoButton.textContent = autoModeEnabled ? "Auto On" : "Auto Off";
+  autoButton.classList.toggle("is-active", autoModeEnabled);
+}
+
+function disposeLoopPlayers(loop) {
+  if (!loop) {
+    return;
+  }
+
+  loop.stopEventId = clearTransportEvent(loop.stopEventId);
+  loop.introPlayer.unsync();
+  loop.loopPlayer.unsync();
+  loop.introPlayer.stop();
+  loop.loopPlayer.stop();
+  loop.introPlayer.dispose();
+  loop.loopPlayer.dispose();
+}
+
 async function startAudio() {
+  statusEl.textContent = "Loading audio...";
   await Tone.start();
+  await preloadAudioBuffers();
   if (Tone.Transport.state !== "started") {
     Tone.Transport.start();
   }
@@ -66,21 +143,21 @@ async function startAudio() {
   statusEl.textContent = "Audio started. Click a sound to toggle it.";
 }
 
-async function playLoop(sound) {
+async function playLoop(sound, startTime = Tone.Transport.nextSubdivision("1m")) {
   if (loops[sound.id]) {
-    return;
+    return loops[sound.id];
   }
 
-  const introPlayer = new Tone.Player(`audio/${sound.intro}`).connect(masterBus);
-  const loopPlayer = new Tone.Player(`audio/${sound.loop}`).connect(masterBus);
-
-  await Tone.loaded();
+  await preloadAudioBuffers();
+  const buffers = soundBuffers[sound.id];
+  const introPlayer = new Tone.Player(buffers.intro).connect(masterBus).sync();
+  const loopPlayer = new Tone.Player(buffers.loop).connect(masterBus).sync();
 
   loopPlayer.loop = true;
 
-  const startTime = Tone.Transport.nextSubdivision("1m");
   const loopStartTime = startTime + introPlayer.buffer.duration;
   const loopDuration = loopPlayer.buffer.duration;
+  const cycleCompleteTime = loopStartTime + loopDuration;
 
   introPlayer.start(startTime);
   loopPlayer.start(loopStartTime);
@@ -91,13 +168,22 @@ async function playLoop(sound) {
     startTime,
     loopStartTime,
     loopDuration,
-    pendingStop: false
+    cycleCompleteTime,
+    pendingStop: false,
+    stopEventId: null
   };
   progressLoopId = sound.id;
   statusEl.textContent = `${sound.id} started.`;
+  return loops[sound.id];
 }
 
 function finalizeLoopStop(soundId) {
+  const loop = loops[soundId];
+  if (!loop) {
+    return;
+  }
+
+  loop.stopEventId = clearTransportEvent(loop.stopEventId);
   delete loops[soundId];
   if (soundButtons[soundId]) {
     soundButtons[soundId].classList.remove("is-active", "is-ending");
@@ -125,9 +211,11 @@ function scheduleLoopStop(soundId, stopTime) {
   }
   loop.introPlayer.stop(stopTime);
   loop.loopPlayer.stop(stopTime);
-
-  Tone.Draw.schedule(() => {
-    finalizeLoopStop(soundId);
+  loop.stopEventId = Tone.Transport.scheduleOnce((time) => {
+    disposeLoopPlayers(loop);
+    Tone.Draw.schedule(() => {
+      finalizeLoopStop(soundId);
+    }, time);
   }, stopTime);
 }
 
@@ -138,6 +226,11 @@ function stopLoop(soundId) {
 
   const stopTime = Tone.Transport.nextSubdivision("1m");
   scheduleLoopStop(soundId, stopTime);
+  if (autoModeEnabled) {
+    autoModeEnabled = false;
+    autoChangeEventId = clearTransportEvent(autoChangeEventId);
+    updateAutoButton();
+  }
   statusEl.textContent = `${soundId} will stop at the end of the current loop.`;
 }
 
@@ -149,12 +242,100 @@ function stopAllLoops() {
   }
 
   const stopTime = Tone.Transport.nextSubdivision("1m");
+  autoModeEnabled = false;
+  autoChangeEventId = clearTransportEvent(autoChangeEventId);
+  updateAutoButton();
 
   activeLoopIds.forEach((soundId) => {
     scheduleLoopStop(soundId, stopTime);
   });
 
   statusEl.textContent = "All sounds will stop at the end of the current loop.";
+}
+
+function pickRandomSoundsFromPool(sourceSounds, count) {
+  const pool = [...sourceSounds];
+  const selection = [];
+
+  while (selection.length < count && pool.length > 0) {
+    const index = Math.floor(Math.random() * pool.length);
+    selection.push(pool.splice(index, 1)[0]);
+  }
+
+  return selection;
+}
+
+function getRandomAutoSelectionCount() {
+  const maxCount = Math.min(AUTO_SELECTION_MAX, soundList.length);
+  const minCount = Math.min(AUTO_SELECTION_MIN, maxCount);
+  return minCount + Math.floor(Math.random() * (maxCount - minCount + 1));
+}
+
+function getAutoSelection() {
+  const activeIds = new Set(Object.keys(loops));
+  const selectionCount = getRandomAutoSelectionCount();
+  const availableSounds = soundList.filter((sound) => !activeIds.has(sound.id));
+  const sourceSounds = availableSounds.length >= selectionCount ? availableSounds : soundList;
+  let selection = pickRandomSoundsFromPool(sourceSounds, selectionCount);
+  let selectionKey = selection.map((sound) => sound.id).sort().join("|");
+
+  if (selectionKey === lastAutoSelectionKey && soundList.length > selection.length) {
+    selection = pickRandomSoundsFromPool(sourceSounds, selectionCount);
+    selectionKey = selection.map((sound) => sound.id).sort().join("|");
+  }
+
+  lastAutoSelectionKey = selectionKey;
+  return selection;
+}
+
+async function runAutoCycle(startTime = Tone.Transport.nextSubdivision("1m")) {
+  if (!autoModeEnabled) {
+    return;
+  }
+
+  autoChangeEventId = clearTransportEvent(autoChangeEventId);
+
+  Object.keys(loops).forEach((soundId) => {
+    scheduleLoopStop(soundId, startTime);
+  });
+
+  const selection = getAutoSelection();
+  const startedLoops = await Promise.all(selection.map((sound) => playLoop(sound, startTime)));
+  const cycleCompleteTime = Math.max(...startedLoops.map((loop) => loop.cycleCompleteTime));
+  const scheduleTime = Math.max(startTime, cycleCompleteTime - AUTO_SCHEDULE_LEAD_SECONDS);
+
+  autoChangeEventId = Tone.Transport.scheduleOnce(() => {
+    if (!autoModeEnabled) {
+      return;
+    }
+    runAutoCycle(cycleCompleteTime);
+  }, scheduleTime);
+
+  selection.forEach((sound) => {
+    soundButtons[sound.id].classList.add("is-active");
+    soundButtons[sound.id].classList.remove("is-ending");
+    setButtonVisual(sound.id, "active");
+  });
+
+  statusEl.textContent = `Auto mix queued with ${selection.map((sound) => sound.id).join(", ")}.`;
+}
+
+async function toggleAutoMode() {
+  if (Tone.context.state !== "running") {
+    statusEl.textContent = "Click Start Audio first.";
+    return;
+  }
+
+  autoModeEnabled = !autoModeEnabled;
+  updateAutoButton();
+
+  if (!autoModeEnabled) {
+    autoChangeEventId = clearTransportEvent(autoChangeEventId);
+    statusEl.textContent = "Auto mode stopped. Manual sound selection is back on.";
+    return;
+  }
+
+  await runAutoCycle();
 }
 
 function updateProgressBar() {
@@ -302,6 +483,11 @@ soundList.forEach((sound) => {
       return;
     }
 
+    if (autoModeEnabled) {
+      statusEl.textContent = "Turn Auto Off to pick sounds manually.";
+      return;
+    }
+
     if (loops[sound.id] && !loops[sound.id].pendingStop) {
       stopLoop(sound.id);
       return;
@@ -328,7 +514,12 @@ soundList.forEach((sound) => {
   container.appendChild(button);
 });
 
+themeToggleButton.addEventListener("click", toggleTheme);
+
 window.addEventListener("resize", resizeVisualizer);
+applyTheme(localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light");
 resizeVisualizer();
+updateAutoButton();
+preloadAudioBuffers();
 updateProgressBar();
 renderVisualizer();
